@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-MoIcE6BQ3p/Mv+Vu5SdCV5/XZ+XmOMUlQ7dUODBdh9k=' 'sha256-T3uUlDf3TiNa22OHcMFEJn/gtw6u82OmkQhusIYAKns='; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; upgrade-insecure-requests">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-MoIcE6BQ3p/Mv+Vu5SdCV5/XZ+XmOMUlQ7dUODBdh9k=' 'sha256-PbbN/OOSuO0OTFBSNCNyz/xnJAhAnfiuPXiMfZdlxHU='; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; upgrade-insecure-requests">
   <meta name="description" content="Feature-rich unit converter for length, mass, temperature, area, volume, speed, time, data, energy, and pressure.">
   <meta name="theme-color" content="#0f172a">
   <title>Unit Converter</title>
@@ -1055,18 +1055,22 @@
     }
 
     function saveState() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        category: state.category,
-        from: state.from,
-        to: state.to,
-        amount: state.amount,
-        precision: state.precision,
-        search: state.search,
-        theme: state.theme,
-        language: state.language,
-        favorites: state.favorites,
-        history: state.history.slice(0, 10)
-      }));
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          category: state.category,
+          from: state.from,
+          to: state.to,
+          amount: state.amount,
+          precision: state.precision,
+          search: state.search,
+          theme: state.theme,
+          language: state.language,
+          favorites: state.favorites,
+          history: state.history.slice(0, 10)
+        }));
+      } catch {
+        // Storage may be blocked or full; the converter still works without persistence.
+      }
     }
 
     function getLanguage() {
@@ -1605,8 +1609,31 @@
       });
     }
 
+    function isCategory(key) {
+      return typeof key === "string" && Object.hasOwn(CATEGORIES, key);
+    }
+
+    function sanitizeFavorites(favorites) {
+      const clean = {};
+      if (!favorites || typeof favorites !== "object") return clean;
+      Object.keys(CATEGORIES).forEach((key) => {
+        if (!Object.hasOwn(favorites, key) || !Array.isArray(favorites[key])) return;
+        clean[key] = [...new Set(favorites[key])].filter((unitId) => getUnit(key, unitId));
+      });
+      return clean;
+    }
+
+    function isHistoryItem(item) {
+      return Boolean(item) && typeof item === "object" &&
+        isCategory(item.category) &&
+        Boolean(getUnit(item.category, item.fromId)) &&
+        Boolean(getUnit(item.category, item.toId)) &&
+        ["amountRaw", "amount", "result", "time"].every((field) => typeof item[field] === "string");
+    }
+
+    // Saved state is untrusted: anything on this origin can write to localStorage.
     function initDefaults() {
-      const category = CATEGORIES[state.category] ? state.category : "length";
+      const category = isCategory(state.category) ? state.category : DEFAULT_STATE.category;
       state.category = category;
 
       const units = getUnits();
@@ -1615,13 +1642,15 @@
         state.to = units.find((unit) => unit.id !== state.from)?.id || state.from;
       }
 
-      if (!state.amount) state.amount = DEFAULT_STATE.amount;
-      if (!Number.isFinite(Number(state.precision))) state.precision = DEFAULT_STATE.precision;
+      if (!state.amount || typeof state.amount !== "string") state.amount = DEFAULT_STATE.amount;
+      if (!Number.isInteger(state.precision) || state.precision < 0 || state.precision > 8) {
+        state.precision = DEFAULT_STATE.precision;
+      }
       if (typeof state.search !== "string") state.search = "";
-      if (!state.theme) state.theme = "system";
+      if (!["system", "dark", "light"].includes(state.theme)) state.theme = "system";
       if (!["en", "de"].includes(state.language)) state.language = "en";
-      if (!state.favorites || typeof state.favorites !== "object") state.favorites = {};
-      if (!Array.isArray(state.history)) state.history = [];
+      state.favorites = sanitizeFavorites(state.favorites);
+      state.history = Array.isArray(state.history) ? state.history.filter(isHistoryItem) : [];
     }
 
     initDefaults();
